@@ -1,0 +1,8 @@
+node_modules/
+.env
+.qodo/
+data/settings.json
+npm-debug.log*
+uxarion-agent-copy/
+uxarion-agent-copy/target/
+uxarion-agent-copy/codex-rs/target/
