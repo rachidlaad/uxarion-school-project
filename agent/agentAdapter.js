@@ -3,14 +3,14 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 
-const AGENT_ROOT = path.join(__dirname, "..", "uxarion-agent-copy");
+const AGENT_ROOT = "/mnt/c/codex";
 const AGENT_RS_ROOT = path.join(AGENT_ROOT, "codex-rs");
 const AGENT_CLI_MANIFEST = path.join(AGENT_RS_ROOT, "cli", "Cargo.toml");
-const WINDOWS_AGENT_PATH = "C:\\uxarion-school-project\\uxarion-agent-copy";
+const WINDOWS_AGENT_PATH = "C:\\codex";
 
 function buildPrompt({ target, vulnerabilityType, vulnerabilityDescription, authorizationConfirmed }) {
   return [
-    "You are the Uxarion local pentesting agent running from the copied school-project agent folder.",
+    "You are the Uxarion local pentesting agent running from the existing C:\\codex agent folder.",
     "Analyze only targets the user is authorized to test.",
     authorizationConfirmed ? "The dashboard user explicitly confirmed they are authorized to test this target." : "",
     "",
