@@ -280,7 +280,7 @@ app.post("/api/settings/api-key", (req, res) => {
 app.post("/api/settings/login", (req, res) => {
   res.json({
     ok: true,
-    manualCommand: "cd C:\\uxarion-school-project\\uxarion-agent-copy\\codex-rs && cargo run --bin codex"
+    manualCommand: "cd C:\\uxarion-school-project && uxarion"
   });
 });
 

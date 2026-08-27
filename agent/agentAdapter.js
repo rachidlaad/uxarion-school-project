@@ -7,10 +7,11 @@ const AGENT_ROOT = "/mnt/c/codex";
 const AGENT_RS_ROOT = path.join(AGENT_ROOT, "codex-rs");
 const AGENT_CLI_MANIFEST = path.join(AGENT_RS_ROOT, "cli", "Cargo.toml");
 const WINDOWS_AGENT_PATH = "C:\\codex";
+const INSTALLED_CLI_NAME = "uxarion";
 
 function buildPrompt({ target, vulnerabilityType, vulnerabilityDescription, authorizationConfirmed }) {
   return [
-    "You are the Uxarion local pentesting agent running from the existing C:\\codex agent folder.",
+    "You are the Uxarion local pentesting agent operating with C:\\codex as the working agent folder.",
     "Analyze only targets the user is authorized to test.",
     authorizationConfirmed ? "The dashboard user explicitly confirmed they are authorized to test this target." : "",
     "",
@@ -38,6 +39,36 @@ function permissionToSandboxMode(permissionMode) {
   return "workspace-write";
 }
 
+function findExecutable(command) {
+  const searchPath = process.env.PATH || "";
+  for (const directory of searchPath.split(path.delimiter)) {
+    if (!directory) {
+      continue;
+    }
+
+    const candidate = path.join(directory, command);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {}
+
+    if (process.platform === "win32") {
+      const extensions = (process.env.PATHEXT || ".EXE;.CMD;.BAT")
+        .split(";")
+        .filter(Boolean);
+      for (const extension of extensions) {
+        try {
+          const windowsCandidate = `${candidate}${extension}`;
+          fs.accessSync(windowsCandidate, fs.constants.X_OK);
+          return windowsCandidate;
+        } catch {}
+      }
+    }
+  }
+
+  return "";
+}
+
 function splitLines(buffer, emit) {
   const lines = buffer.split(/\r?\n/);
   const tail = lines.pop() || "";
@@ -62,6 +93,57 @@ function detectCargoBinName() {
     return "codex";
   }
   return "codex";
+}
+
+function buildInstalledCliArgs({ model, permissionMode, outputFile, prompt }) {
+  return [
+    "exec",
+    "--model",
+    model,
+    "--config",
+    `approval_policy=${permissionToApprovalPolicy(permissionMode)}`,
+    "--sandbox",
+    permissionToSandboxMode(permissionMode),
+    "--cd",
+    AGENT_ROOT,
+    "--output-last-message",
+    outputFile,
+    prompt
+  ];
+}
+
+function buildCargoFallbackArgs({ model, permissionMode, outputFile, prompt }) {
+  return [
+    "run",
+    "--quiet",
+    "--bin",
+    detectCargoBinName(),
+    "--",
+    ...buildInstalledCliArgs({ model, permissionMode, outputFile, prompt })
+  ];
+}
+
+function detectLaunchStrategy() {
+  const installedPath = findExecutable(INSTALLED_CLI_NAME);
+  if (installedPath) {
+    return {
+      executable: INSTALLED_CLI_NAME,
+      executablePath: installedPath,
+      mode: "installed-uxarion-cli",
+      workingDirectory: AGENT_ROOT
+    };
+  }
+
+  if (fs.existsSync(AGENT_ROOT) && fs.existsSync(AGENT_RS_ROOT)) {
+    return {
+      executable: "cargo",
+      executablePath: "cargo",
+      mode: "cargo-source-fallback",
+      workingDirectory: AGENT_RS_ROOT
+    };
+  }
+
+  return null;
 }
 
 function usefulLogLine(line) {
@@ -144,44 +226,34 @@ function extractErrorMessage(stderr, stdout, attemptedCommand, code, closeSignal
 
 function runAgent({ target, vulnerabilityType, vulnerabilityDescription, model, permissionMode, authorizationConfirmed, signal, onLog, onStatus }) {
   return new Promise((resolve, reject) => {
-    if (!fs.existsSync(AGENT_ROOT) || !fs.existsSync(AGENT_RS_ROOT)) {
-      reject(new Error(`Uxarion agent not found at ${WINDOWS_AGENT_PATH}`));
+    const launchStrategy = detectLaunchStrategy();
+    if (!launchStrategy) {
+      reject(
+        new Error(
+          `Uxarion CLI not found on PATH, and source agent not found at ${WINDOWS_AGENT_PATH}. Install the uxarion CLI or restore the source agent folder.`
+        )
+      );
       return;
     }
 
     const prompt = buildPrompt({ target, vulnerabilityType, vulnerabilityDescription, authorizationConfirmed });
-    const binName = detectCargoBinName();
     const outputFile = path.join(os.tmpdir(), `uxarion-agent-final-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
-    const args = [
-      "run",
-      "--quiet",
-      "--bin",
-      binName,
-      "--",
-      "exec",
-      "--model",
-      model,
-      "--config",
-      `approval_policy=${permissionToApprovalPolicy(permissionMode)}`,
-      "--sandbox",
-      permissionToSandboxMode(permissionMode),
-      "--cd",
-      AGENT_ROOT,
-      "--output-last-message",
-      outputFile,
-      prompt
-    ];
+    const args = launchStrategy.mode === "installed-uxarion-cli"
+      ? buildInstalledCliArgs({ model, permissionMode, outputFile, prompt })
+      : buildCargoFallbackArgs({ model, permissionMode, outputFile, prompt });
 
-    const attemptedCommand = `cargo ${args.map((arg) => JSON.stringify(arg)).join(" ")}`;
+    const attemptedCommand = `${launchStrategy.executable} ${args.map((arg) => JSON.stringify(arg)).join(" ")}`;
     onStatus?.("Running");
     onLog?.(`Running: ${attemptedCommand}`);
-    onLog?.(`Working directory: ${AGENT_RS_ROOT}`);
+    onLog?.(`Launch mode: ${launchStrategy.mode}`);
+    onLog?.(`Executable: ${launchStrategy.executablePath}`);
+    onLog?.(`Working directory: ${launchStrategy.workingDirectory}`);
     if (authorizationConfirmed) {
       onLog?.("Authorization confirmed by user before run start.");
     }
 
-    const child = spawn("cargo", args, {
-      cwd: AGENT_RS_ROOT,
+    const child = spawn(launchStrategy.executable, args, {
+      cwd: launchStrategy.workingDirectory,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       env: {
